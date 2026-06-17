@@ -1,0 +1,1 @@
+- [Replit Socket.io proxy constraint](replit-socketio-proxy.md) — WS upgrade not proxied; use polling-only transport on both client and server.

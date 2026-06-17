@@ -11,50 +11,76 @@ interface IncomingMessage {
 }
 
 type OnReceive = (fromUserId: string, message: Message) => void;
+type OnStatusChange = (connected: boolean) => void;
 
-export function useSocket(userId: string, userName: string, onReceive: OnReceive) {
+export function useSocket(
+  userId: string,
+  userName: string,
+  onReceive: OnReceive,
+  onStatusChange?: OnStatusChange,
+) {
   const socketRef = useRef<Socket | null>(null);
-  // Keep the callback in a ref so the socket listener never goes stale
   const onReceiveRef = useRef<OnReceive>(onReceive);
+  const onStatusRef = useRef<OnStatusChange | undefined>(onStatusChange);
   useEffect(() => { onReceiveRef.current = onReceive; }, [onReceive]);
+  useEffect(() => { onStatusRef.current = onStatusChange; }, [onStatusChange]);
 
   useEffect(() => {
-    console.log("[Socket] Initialising connection…");
+    console.log("[Socket] Initialising connection to /api/socket.io …");
 
-    const socket = io({
+    // Explicitly use the current origin so the Replit proxy can route /api correctly.
+    // Force HTTP long-polling only — Replit's reverse proxy does not upgrade WebSocket
+    // connections for backend service paths, so the WS transport silently fails.
+    const socket = io(window.location.origin, {
       path: "/api/socket.io",
-      transports: ["websocket", "polling"],
-      reconnectionAttempts: 10,
-      reconnectionDelay: 1500,
+      transports: ["polling"],   // polling only — reliable through any HTTP proxy
+      upgrade: false,            // never attempt WS upgrade
+      timeout: 10_000,
+      reconnectionAttempts: 20,
+      reconnectionDelay: 2_000,
+      reconnectionDelayMax: 10_000,
     });
 
     socketRef.current = socket;
 
     socket.on("connect", () => {
-      console.log(`[Socket] Connected ✓  id=${socket.id}`);
+      console.log(`[Socket] ✅ Connected  id=${socket.id}`);
+      onStatusRef.current?.(true);
       socket.emit("user:join", { userId, name: userName });
+      console.log(`[Socket] user:join emitted  userId=${userId}  name=${userName}`);
     });
 
     socket.on("connect_error", (err) => {
-      console.error("[Socket] Connection error:", err.message);
+      console.error("[Socket] ❌ Connection error:", err.message, err.cause ?? "");
+      onStatusRef.current?.(false);
     });
 
     socket.on("disconnect", (reason) => {
-      console.warn("[Socket] Disconnected:", reason);
-      if (reason === "io server disconnect") {
-        // Server forced disconnect — try to reconnect manually
-        socket.connect();
-      }
+      console.warn("[Socket] ⚠️ Disconnected:", reason);
+      onStatusRef.current?.(false);
+      // "io server disconnect" means the server intentionally closed it — reconnect manually
+      if (reason === "io server disconnect") socket.connect();
     });
 
-    socket.on("reconnect", (attempt) => {
-      console.log(`[Socket] Reconnected after ${attempt} attempt(s)`);
-      // Re-announce ourselves after reconnect
+    socket.on("reconnect", (n) => {
+      console.log(`[Socket] ♻️ Reconnected after ${n} attempt(s)`);
+      onStatusRef.current?.(true);
       socket.emit("user:join", { userId, name: userName });
     });
 
+    socket.on("reconnect_error", (err) => {
+      console.error("[Socket] Reconnect error:", err.message);
+    });
+
+    socket.on("reconnect_failed", () => {
+      console.error("[Socket] ❌ All reconnect attempts exhausted");
+    });
+
     socket.on("message:receive", (data: IncomingMessage) => {
-      console.log(`[Socket] Message received from ${data.fromName} (${data.fromUserId}):`, data.text);
+      console.log(
+        `[Socket] 📨 Message from ${data.fromName} (${data.fromUserId}):`,
+        data.text.slice(0, 60),
+      );
       const message: Message = {
         id: data.msgId,
         text: data.text,
@@ -66,26 +92,26 @@ export function useSocket(userId: string, userName: string, onReceive: OnReceive
     });
 
     socket.on("message:undelivered", ({ msgId, toUserId }: { msgId: string; toUserId: string }) => {
-      console.warn(`[Socket] Message ${msgId} could not be delivered to ${toUserId} — recipient offline`);
+      console.warn(`[Socket] ⚠️ Message ${msgId} undelivered — ${toUserId} not connected`);
     });
 
     return () => {
-      console.log("[Socket] Disconnecting socket");
+      console.log("[Socket] Cleaning up — disconnecting");
       socket.disconnect();
       socketRef.current = null;
+      onStatusRef.current?.(false);
     };
-  // Only re-run when the user identity changes (new login)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, userName]);
 
   const sendMessage = useCallback(
     (toUserId: string, text: string, timestamp: string, msgId: string) => {
       const socket = socketRef.current;
       if (!socket?.connected) {
-        console.warn("[Socket] Cannot send — not connected");
+        console.warn("[Socket] ⚠️ send() called but socket is not connected — message dropped");
         return;
       }
-      console.log(`[Socket] Sending message to ${toUserId}:`, text);
+      console.log(`[Socket] 📤 Sending to ${toUserId}:`, text.slice(0, 60));
       socket.emit("message:send", {
         toUserId,
         fromUserId: userId,

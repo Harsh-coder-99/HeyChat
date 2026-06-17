@@ -22,9 +22,15 @@ interface SendPayload {
 export function setupSocket(httpServer: HttpServer) {
   const io = new SocketIOServer(httpServer, {
     path: "/api/socket.io",
+    // Only serve polling — Replit's reverse proxy does not forward WebSocket
+    // upgrade headers for backend service paths, so WS transport fails silently.
+    // Polling works reliably through any HTTP proxy.
+    transports: ["polling"],
+    allowUpgrades: false,
     cors: {
       origin: "*",
-      methods: ["GET", "POST"],
+      methods: ["GET", "POST", "OPTIONS"],
+      credentials: false,
     },
   });
 
@@ -32,18 +38,19 @@ export function setupSocket(httpServer: HttpServer) {
     logger.info({ socketId: socket.id }, "[Socket] Client connected");
 
     socket.on("user:join", ({ userId, name }: JoinPayload) => {
-      // Remove any stale mapping for this userId
+      // Evict any prior socket for this userId (reconnect/refresh)
+      const old = [...userSocketMap.entries()].find(([, sid]) => sid === socket.id);
+      if (old) userSocketMap.delete(old[0]);
       userSocketMap.set(userId, socket.id);
-      logger.info({ userId, name, socketId: socket.id }, "[Socket] User joined");
+      logger.info({ userId, name, socketId: socket.id, total: userSocketMap.size }, "[Socket] user:join registered");
     });
 
     socket.on("message:send", (payload: SendPayload) => {
       const { toUserId, fromUserId, fromName, text, timestamp, msgId } = payload;
       const recipientSocketId = userSocketMap.get(toUserId);
-
       logger.info(
-        { fromUserId, toUserId, msgId, recipientFound: !!recipientSocketId },
-        "[Socket] Relaying message"
+        { fromUserId, toUserId, msgId, recipientFound: !!recipientSocketId, mapSize: userSocketMap.size },
+        "[Socket] message:send received — relaying"
       );
 
       if (recipientSocketId) {
@@ -54,10 +61,9 @@ export function setupSocket(httpServer: HttpServer) {
           timestamp,
           msgId,
         });
-        logger.info({ toUserId, msgId }, "[Socket] Message delivered to recipient");
+        logger.info({ toUserId, msgId }, "[Socket] message:receive emitted to recipient");
       } else {
-        logger.warn({ toUserId }, "[Socket] Recipient not connected — message not delivered");
-        // Notify sender that delivery failed
+        logger.warn({ toUserId, mapSize: userSocketMap.size }, "[Socket] Recipient not in map — undelivered");
         socket.emit("message:undelivered", { msgId, toUserId });
       }
     });
@@ -66,7 +72,7 @@ export function setupSocket(httpServer: HttpServer) {
       for (const [userId, sid] of userSocketMap.entries()) {
         if (sid === socket.id) {
           userSocketMap.delete(userId);
-          logger.info({ userId, reason }, "[Socket] User disconnected");
+          logger.info({ userId, reason, remaining: userSocketMap.size }, "[Socket] User disconnected");
           break;
         }
       }
@@ -77,6 +83,6 @@ export function setupSocket(httpServer: HttpServer) {
     });
   });
 
-  logger.info("[Socket] Socket.io server initialised on path /api/socket.io");
+  logger.info("[Socket] Socket.io ready on path /api/socket.io (polling only)");
   return io;
 }

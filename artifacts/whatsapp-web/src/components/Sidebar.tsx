@@ -7,11 +7,13 @@ export default function Sidebar({
   messages,
   activeContactId,
   onSelectContact,
+  socketConnected = false,
 }: {
   contacts: Contact[];
   messages: Record<string, Message[]>;
   activeContactId: string | null;
   onSelectContact: (id: string) => void;
+  socketConnected?: boolean;
 }) {
   const { user } = useContext(AuthContext);
   const [search, setSearch] = useState("");
@@ -38,9 +40,14 @@ export default function Sidebar({
             <div className="text-[15px] font-medium text-[#111B21] leading-tight">
               {user?.name}
             </div>
-            <div className="flex items-center gap-1 mt-[1px]">
+            <div className="flex items-center gap-1.5 mt-[1px]">
               <div className="w-[7px] h-[7px] rounded-full bg-[#25D366]" />
               <span className="text-[12px] text-[#667781]">Online</span>
+              <span className="text-[#E9EDEF]">·</span>
+              <div className={`w-[7px] h-[7px] rounded-full transition-colors ${socketConnected ? "bg-[#128C7E]" : "bg-gray-400"}`} />
+              <span className={`text-[11px] transition-colors ${socketConnected ? "text-[#128C7E]" : "text-gray-400"}`}>
+                {socketConnected ? "Live" : "Connecting…"}
+              </span>
             </div>
           </div>
         </div>
