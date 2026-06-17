@@ -74,10 +74,15 @@ export default function ChatArea({
     inputRef.current?.focus();
   };
 
-  const hasSent = sentText => sentText; // just used below
-
   return (
-    <div className="flex flex-col h-full bg-chat-pattern relative overflow-hidden">
+    <div
+      className="flex flex-col h-full relative overflow-hidden"
+      style={{
+        backgroundColor: "#EFE7DD",
+        backgroundImage:
+          "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Cg fill='none' stroke='%23C8B9A8' stroke-width='0.6' stroke-opacity='0.55'%3E%3Crect x='5' y='5' width='12' height='12' rx='2'/%3E%3Crect x='63' y='5' width='12' height='12' rx='2'/%3E%3Crect x='5' y='63' width='12' height='12' rx='2'/%3E%3Crect x='63' y='63' width='12' height='12' rx='2'/%3E%3Crect x='34' y='34' width='12' height='12' rx='2'/%3E%3Ccircle cx='40' cy='11' r='4'/%3E%3Ccircle cx='40' cy='69' r='4'/%3E%3Ccircle cx='11' cy='40' r='4'/%3E%3Ccircle cx='69' cy='40' r='4'/%3E%3Cline x1='17' y1='11' x2='36' y2='11'/%3E%3Cline x1='44' y1='11' x2='63' y2='11'/%3E%3Cline x1='17' y1='69' x2='36' y2='69'/%3E%3Cline x1='44' y1='69' x2='63' y2='69'/%3E%3Cline x1='11' y1='17' x2='11' y2='36'/%3E%3Cline x1='11' y1='44' x2='11' y2='63'/%3E%3Cline x1='69' y1='17' x2='69' y2='36'/%3E%3Cline x1='69' y1='44' x2='69' y2='63'/%3E%3C/g%3E%3C/svg%3E\")",
+      }}
+    >
 
       {/* ── Chat Header ─────────────────────────────────────────── */}
       <div className="flex items-center justify-between px-4 py-2.5 bg-[#F0F2F5] border-b border-[#E9EDEF] z-10 flex-shrink-0">

@@ -8,10 +8,14 @@ import { AuthContext, AuthUser } from "./types";
 function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
 
+  const isLoggedIn = user !== null;
+
   return (
     <TooltipProvider>
       <AuthContext.Provider value={{ user, setUser }}>
-        {user ? <MainApp /> : <LoginScreen />}
+        {/* Only one view is ever mounted at a time */}
+        {!isLoggedIn && <LoginScreen />}
+        {isLoggedIn && <MainApp key={user.id} />}
         <Toaster />
       </AuthContext.Provider>
     </TooltipProvider>
