@@ -3,10 +3,10 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import LoginScreen from "./pages/LoginScreen";
 import MainApp from "./pages/MainApp";
-import { AuthContext } from "./types";
+import { AuthContext, AuthUser } from "./types";
 
 function App() {
-  const [user, setUser] = useState<{ name: string } | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
 
   return (
     <TooltipProvider>

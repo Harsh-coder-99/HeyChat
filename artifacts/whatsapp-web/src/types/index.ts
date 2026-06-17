@@ -23,9 +23,15 @@ export interface ChatPreview {
   unreadCount: number;
 }
 
+export interface AuthUser {
+  name: string;
+  id: string;
+  avatarColor: string;
+}
+
 export const AuthContext = createContext<{
-  user: { name: string } | null;
-  setUser: (user: { name: string } | null) => void;
+  user: AuthUser | null;
+  setUser: (user: AuthUser | null) => void;
 }>({
   user: null,
   setUser: () => {},
