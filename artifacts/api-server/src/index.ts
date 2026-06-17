@@ -1,5 +1,7 @@
+import { createServer } from "http";
 import app from "./app";
 import { logger } from "./lib/logger";
+import { setupSocket } from "./lib/socket";
 
 const rawPort = process.env["PORT"];
 
@@ -15,11 +17,15 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-app.listen(port, (err) => {
-  if (err) {
-    logger.error({ err }, "Error listening on port");
-    process.exit(1);
-  }
+// Wrap Express in a plain HTTP server so Socket.io can share it
+const httpServer = createServer(app);
+setupSocket(httpServer);
 
-  logger.info({ port }, "Server listening");
+httpServer.listen(port, () => {
+  logger.info({ port }, "Server listening (HTTP + Socket.io)");
+});
+
+httpServer.on("error", (err) => {
+  logger.error({ err }, "HTTP server error");
+  process.exit(1);
 });
