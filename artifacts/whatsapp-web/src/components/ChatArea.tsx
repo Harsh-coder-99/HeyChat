@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useContext } from "react";
 import {
-  Search, MoreVertical, Paperclip, Smile, Send, Mic, ArrowLeft, CheckCheck,
+  Search, MoreVertical, Paperclip, Smile, Send, Mic, ArrowLeft, Check, CheckCheck,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Contact, Message, AuthContext } from "../types";
@@ -10,6 +10,25 @@ const EMOJI_LIST = [
   "👍","👎","👏","🙌","🤝","👋","🙏","❤️","💔","🔥","✨","🎉",
   "🎊","💯","🚀","⭐","🌟","💪","🤙","✌️","🫡","🫶","😇","🤩",
 ];
+
+const BOT_REPLIES = [
+  (name: string) =>
+    `Hey ${name}! 👋 I'm your HeyChat Support Bot.\n\nHere's how to get started:\n\n• Open HeyChat in another browser tab\n• Sign in with a different name\n• You'll see each other in the sidebar instantly\n• Click a name and start chatting in real-time!\n\nAnything else I can help with? 🚀`,
+  (name: string) =>
+    `Hi ${name}! 😊 Quick connection tips:\n\n• **Refresh fix:** Ctrl+Shift+R (Win) or Cmd+Shift+R (Mac)\n• **Network check:** Make sure you have a stable connection\n• **Multiple tabs:** Each tab can be a different user\n• **Clear cache:** Settings → Privacy → Clear browsing data\n\nStill having trouble? Describe the issue and I'll help! 🔧`,
+  (name: string) =>
+    `Hello ${name}! 💬 Real-time messaging is powered by Socket.io.\n\nThe green dot next to your name = online.\nThe teal "Live" indicator = server connected.\n\nIf "Connecting…" persists, try refreshing the page. The connection usually establishes within a few seconds. ⚡`,
+  (name: string) =>
+    `${name}, I got your message! ✅\n\nHeyChat supports:\n• Real-time messaging between any number of tabs\n• Online presence indicators\n• Message delivery status (✓ sent, ✓✓ delivered)\n• Emoji picker 🎉\n• Mobile-responsive layout\n\nIs there a specific feature you'd like help with?`,
+];
+
+let botReplyIndex = 0;
+
+function getNextBotReply(name: string): string {
+  const reply = BOT_REPLIES[botReplyIndex % BOT_REPLIES.length](name);
+  botReplyIndex++;
+  return reply;
+}
 
 export default function ChatArea({
   contact,
@@ -36,6 +55,7 @@ export default function ChatArea({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isTyping]);
 
+  // Close emoji picker on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (emojiRef.current && !emojiRef.current.contains(e.target as Node)) {
@@ -49,7 +69,6 @@ export default function ChatArea({
   const handleSend = () => {
     if (!inputText.trim()) return;
     onSendMessage(contact.id, inputText.trim());
-    const sentText = inputText.trim();
     setInputText("");
     setShowEmoji(false);
 
@@ -58,14 +77,14 @@ export default function ChatArea({
       setTimeout(() => {
         setIsTyping(false);
         const botReply: Message = {
-          id: Date.now().toString(),
-          text: `Hi ${user?.name}! 👋 I'm here to help you troubleshoot any platform issues.\n\n**Common connection & messaging fixes:**\n\n• Step 1 — Refresh your browser: Press Ctrl+Shift+R (Windows) or Cmd+Shift+R (Mac) to do a hard reload.\n• Step 2 — Check your internet connection: Ensure you have a stable connection. Try switching between Wi-Fi and mobile data.\n• Step 3 — Clear browser cache: Go to Settings → Privacy → Clear browsing data → Cached images & files.\n• Step 4 — Log out & log back in: Signing out refreshes your session token and resolves most sync issues.\n• Step 5 — Disable browser extensions: Some ad blockers and privacy extensions can block WebSocket connections.\n• Step 6 — Try a different browser: If issues persist, try Chrome, Firefox, or Edge.\n\nIf the problem continues, reply with a description and I'll dig deeper. 🔧`,
+          id: `bot_${Date.now()}`,
+          text: getNextBotReply(user?.name ?? "there"),
           senderId: contact.id,
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           status: "read",
         };
         onBotReply(contact.id, botReply);
-      }, 3000);
+      }, 1500);
     }
   };
 
@@ -95,16 +114,16 @@ export default function ChatArea({
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div
-            className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold text-sm flex-shrink-0 ${contact.avatarColor}`}
+            className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold text-sm flex-shrink-0 shadow-sm ${contact.avatarColor}`}
           >
             {contact.name.charAt(0).toUpperCase()}
           </div>
           <div className="leading-tight">
-            <h2 className="text-[15px] font-medium text-[#111B21] leading-tight">
+            <h2 className="text-[15px] font-semibold text-[#111B21] leading-tight">
               {contact.name}
             </h2>
-            <p className={`text-[13px] leading-tight ${isTyping ? "text-[#128C7E]" : "text-[#667781]"}`}>
-              {isTyping ? "typing…" : contact.isOnline ? "online" : "offline"}
+            <p className={`text-[12.5px] leading-tight transition-colors ${isTyping ? "text-[#008069] font-medium" : "text-[#667781]"}`}>
+              {isTyping ? "typing…" : contact.isOnline ? "online" : "last seen recently"}
             </p>
           </div>
         </div>
@@ -118,7 +137,7 @@ export default function ChatArea({
         </div>
       </div>
 
-      {/* ── Message Area ────────────────────────────────────────── */}
+      {/* ── Messages ────────────────────────────────────────────── */}
       <div className="flex-1 overflow-y-auto px-[6%] py-4 flex flex-col gap-[2px]">
         <AnimatePresence initial={false}>
           {messages.map((msg) => {
@@ -126,10 +145,10 @@ export default function ChatArea({
             return (
               <motion.div
                 key={msg.id}
-                initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                initial={{ opacity: 0, y: 8, scale: 0.97 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.15, ease: "easeOut" }}
-                className={`flex ${isMe ? "justify-end" : "justify-start"} mb-[1px]`}
+                transition={{ duration: 0.18, ease: "easeOut" }}
+                className={`flex ${isMe ? "justify-end" : "justify-start"} mb-[2px]`}
               >
                 <div
                   className={`
@@ -149,11 +168,17 @@ export default function ChatArea({
                       {msg.timestamp}
                     </span>
                     {isMe && (
-                      <CheckCheck
-                        className={`w-[14px] h-[14px] flex-shrink-0 ${
-                          msg.status === "read" ? "text-[#53BDEB]" : "text-[#667781]"
-                        }`}
-                      />
+                      <>
+                        {msg.status === "sent" ? (
+                          <Check className="w-[14px] h-[14px] text-[#667781] flex-shrink-0" />
+                        ) : (
+                          <CheckCheck
+                            className={`w-[14px] h-[14px] flex-shrink-0 ${
+                              msg.status === "read" ? "text-[#53BDEB]" : "text-[#667781]"
+                            }`}
+                          />
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -163,50 +188,59 @@ export default function ChatArea({
         </AnimatePresence>
 
         {/* Typing indicator */}
-        {isTyping && (
-          <motion.div
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            className="flex justify-start mb-1"
-          >
-            <div className="bg-white bubble-received px-4 py-3 shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] flex items-center gap-[5px]">
-              <span className="typing-dot w-[7px] h-[7px] bg-[#8696A0] rounded-full block" />
-              <span className="typing-dot w-[7px] h-[7px] bg-[#8696A0] rounded-full block" />
-              <span className="typing-dot w-[7px] h-[7px] bg-[#8696A0] rounded-full block" />
-            </div>
-          </motion.div>
-        )}
+        <AnimatePresence>
+          {isTyping && (
+            <motion.div
+              key="typing"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              className="flex justify-start mb-1"
+            >
+              <div className="bg-white bubble-received px-4 py-3 shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] flex items-center gap-[5px]">
+                <span className="typing-dot w-[7px] h-[7px] bg-[#8696A0] rounded-full block" />
+                <span className="typing-dot w-[7px] h-[7px] bg-[#8696A0] rounded-full block" />
+                <span className="typing-dot w-[7px] h-[7px] bg-[#8696A0] rounded-full block" />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div ref={messagesEndRef} />
       </div>
 
       {/* ── Emoji Picker ────────────────────────────────────────── */}
-      {showEmoji && (
-        <div
-          ref={emojiRef}
-          className="absolute bottom-[72px] left-4 z-50 bg-white rounded-xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-[#E9EDEF] p-3 w-72"
-        >
-          <div className="grid grid-cols-9 gap-1">
-            {EMOJI_LIST.map((emoji) => (
-              <button
-                key={emoji}
-                onClick={() => appendEmoji(emoji)}
-                className="text-xl leading-none p-1 rounded hover:bg-[#F0F2F5] transition-colors"
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {showEmoji && (
+          <motion.div
+            key="emoji"
+            ref={emojiRef}
+            initial={{ opacity: 0, y: 8, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.97 }}
+            transition={{ duration: 0.15 }}
+            className="absolute bottom-[72px] left-4 z-50 bg-white rounded-xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-[#E9EDEF] p-3 w-72"
+          >
+            <div className="grid grid-cols-9 gap-1">
+              {EMOJI_LIST.map((emoji) => (
+                <button
+                  key={emoji}
+                  onClick={() => appendEmoji(emoji)}
+                  className="text-xl leading-none p-1 rounded hover:bg-[#F0F2F5] transition-colors"
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ── Input Bar ───────────────────────────────────────────── */}
       <div className="flex-shrink-0 bg-[#F0F2F5] px-4 py-[10px] flex items-center gap-3 z-10">
-        {/* Left icons */}
         <button
           onClick={() => setShowEmoji(v => !v)}
-          className={`p-1.5 rounded-full hover:bg-black/5 transition-colors flex-shrink-0 ${showEmoji ? "text-[#128C7E]" : "text-[#54656F]"}`}
+          className={`p-1.5 rounded-full hover:bg-black/5 transition-colors flex-shrink-0 ${showEmoji ? "text-[#008069]" : "text-[#54656F]"}`}
           data-testid="button-emoji"
         >
           <Smile className="w-[22px] h-[22px]" />
@@ -218,8 +252,7 @@ export default function ChatArea({
           <Paperclip className="w-[22px] h-[22px]" />
         </button>
 
-        {/* Text field */}
-        <div className="flex-1 bg-white rounded-lg overflow-hidden">
+        <div className="flex-1 bg-white rounded-lg overflow-hidden shadow-sm">
           <input
             ref={inputRef}
             type="text"
@@ -237,14 +270,13 @@ export default function ChatArea({
           />
         </div>
 
-        {/* Send / Mic */}
         <button
           onClick={handleSend}
-          className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 transition-all text-[#54656F] hover:bg-black/5"
+          className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 transition-all ${inputText.trim() ? "bg-[#008069] text-white shadow-md hover:bg-[#007060]" : "text-[#54656F] hover:bg-black/5"}`}
           data-testid="button-send"
         >
           {inputText.trim() ? (
-            <Send className="w-[20px] h-[20px] text-[#128C7E]" />
+            <Send className="w-[18px] h-[18px]" />
           ) : (
             <Mic className="w-[20px] h-[20px]" />
           )}

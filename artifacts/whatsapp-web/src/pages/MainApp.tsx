@@ -113,9 +113,9 @@ export default function MainApp() {
                 <path d="M20 32 Q32 20 44 32 Q32 44 20 32" />
               </svg>
             </div>
-            <h2 className="text-2xl font-light text-[#41525D]">WhatsApp Web</h2>
+            <h2 className="text-2xl font-light text-[#41525D]">HeyChat</h2>
             <p className="text-[#667781] mt-2 text-sm text-center max-w-xs leading-relaxed">
-              Select a chat to start messaging. Other users appear as they log in.
+              Select a contact to start messaging. Others appear as they sign in.
             </p>
             <div className={`mt-4 flex items-center gap-2 text-xs px-3 py-1.5 rounded-full ${socketConnected ? "bg-[#D9FDD3] text-[#128C7E]" : "bg-gray-100 text-gray-400"}`}>
               <div className={`w-2 h-2 rounded-full ${socketConnected ? "bg-[#25D366]" : "bg-gray-400"}`} />

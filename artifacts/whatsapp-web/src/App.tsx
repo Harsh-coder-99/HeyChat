@@ -5,17 +5,32 @@ import LoginScreen from "./pages/LoginScreen";
 import MainApp from "./pages/MainApp";
 import { AuthContext, AuthUser } from "./types";
 
-function App() {
-  const [user, setUser] = useState<AuthUser | null>(null);
+const AUTH_KEY = "heychat_auth";
 
-  const isLoggedIn = user !== null;
+function App() {
+  const [user, setUserState] = useState<AuthUser | null>(() => {
+    try {
+      const saved = localStorage.getItem(AUTH_KEY);
+      return saved ? (JSON.parse(saved) as AuthUser) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const setUser = (u: AuthUser | null) => {
+    setUserState(u);
+    if (u) {
+      localStorage.setItem(AUTH_KEY, JSON.stringify(u));
+    } else {
+      localStorage.removeItem(AUTH_KEY);
+    }
+  };
 
   return (
     <TooltipProvider>
       <AuthContext.Provider value={{ user, setUser }}>
-        {/* Only one view is ever mounted at a time */}
-        {!isLoggedIn && <LoginScreen />}
-        {isLoggedIn && <MainApp key={user.id} />}
+        {!user && <LoginScreen />}
+        {user && <MainApp key={user.id} />}
         <Toaster />
       </AuthContext.Provider>
     </TooltipProvider>
