@@ -181,14 +181,14 @@ export function useSocket(
   // ── Exported actions ─────────────────────────────────────────────────────
 
   const sendMessage = useCallback(
-    (toUserId: string, text: string, timestamp: string, msgId: string) => {
+    (toUserId: string, toName: string, text: string, timestamp: string, msgId: string) => {
       const s = socketRef.current;
       if (!s?.connected) {
         console.warn("[Socket] Not connected — message dropped");
         return;
       }
-      console.log(`[Socket] 📤 Sending to ${toUserId}: ${text.slice(0, 50)}`);
-      s.emit("message:send", { toUserId, fromUserId: userId, fromName: userName, text, timestamp, msgId });
+      console.log(`[Socket] 📤 Sending to ${toName} (${toUserId}): ${text.slice(0, 50)}`);
+      s.emit("message:send", { toUserId, toName, fromUserId: userId, fromName: userName, text, timestamp, msgId });
     },
     [userId, userName],
   );

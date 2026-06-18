@@ -82,7 +82,8 @@ export default function MainApp() {
     }));
 
     if (contactId !== "bot") {
-      socketSend(contactId, text, timestamp, msgId);
+      const contact = contacts.find(c => c.id === contactId);
+      socketSend(contactId, contact?.name ?? contactId, text, timestamp, msgId);
     }
   };
 
