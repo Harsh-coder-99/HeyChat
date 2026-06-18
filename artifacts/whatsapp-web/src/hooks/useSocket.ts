@@ -1,6 +1,15 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import { io, Socket } from "socket.io-client";
-import { Message } from "../types";
+import { Contact, Message } from "../types";
+
+// ── Incoming types (from server) ─────────────────────────────────────────────
+
+interface ServerUser {
+  userId: string;
+  name: string;
+  avatarColor: string;
+  online: boolean;
+}
 
 interface IncomingMessage {
   fromUserId: string;
@@ -10,77 +19,110 @@ interface IncomingMessage {
   msgId: string;
 }
 
+interface StoredMessage {
+  msgId: string;
+  fromUserId: string;
+  fromName: string;
+  toUserId: string;
+  text: string;
+  timestamp: string;
+}
+
+// ── Callback types ───────────────────────────────────────────────────────────
+
 type OnReceive = (fromUserId: string, message: Message) => void;
+type OnHistoryReceived = (contactId: string, messages: Message[]) => void;
 type OnStatusChange = (connected: boolean) => void;
+
+// ── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useSocket(
   userId: string,
   userName: string,
+  userAvatarColor: string,
   onReceive: OnReceive,
+  onHistoryReceived: OnHistoryReceived,
   onStatusChange?: OnStatusChange,
 ) {
   const socketRef = useRef<Socket | null>(null);
-  const onReceiveRef = useRef<OnReceive>(onReceive);
-  const onStatusRef = useRef<OnStatusChange | undefined>(onStatusChange);
+
+  // Server-authoritative contact list (everyone except self)
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  // Set of userIds currently typing to me
+  const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set());
+
+  // Stable refs so socket callbacks always call the latest version
+  const onReceiveRef = useRef(onReceive);
+  const onHistoryRef = useRef(onHistoryReceived);
+  const onStatusRef = useRef(onStatusChange);
   useEffect(() => { onReceiveRef.current = onReceive; }, [onReceive]);
+  useEffect(() => { onHistoryRef.current = onHistoryReceived; }, [onHistoryReceived]);
   useEffect(() => { onStatusRef.current = onStatusChange; }, [onStatusChange]);
 
   useEffect(() => {
-    console.log("[Socket] Initialising connection to /api/socket.io …");
+    console.log("[Socket] Initialising connection…");
 
-    // Explicitly use the current origin so the Replit proxy can route /api correctly.
-    // Force HTTP long-polling only — Replit's reverse proxy does not upgrade WebSocket
-    // connections for backend service paths, so the WS transport silently fails.
     const socket = io(window.location.origin, {
       path: "/api/socket.io",
-      transports: ["polling"],   // polling only — reliable through any HTTP proxy
-      upgrade: false,            // never attempt WS upgrade
+      transports: ["polling"],   // polling only — reliable through Replit's reverse proxy
+      upgrade: false,
       timeout: 10_000,
-      reconnectionAttempts: 20,
-      reconnectionDelay: 2_000,
-      reconnectionDelayMax: 10_000,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1_500,
+      reconnectionDelayMax: 8_000,
     });
-
     socketRef.current = socket;
+
+    // ── Connection events ────────────────────────────────────────
 
     socket.on("connect", () => {
       console.log(`[Socket] ✅ Connected  id=${socket.id}`);
       onStatusRef.current?.(true);
-      socket.emit("user:join", { userId, name: userName });
-      console.log(`[Socket] user:join emitted  userId=${userId}  name=${userName}`);
+      // Announce ourselves — server registers and broadcasts user:list
+      socket.emit("user:join", { userId, name: userName, avatarColor: userAvatarColor });
     });
 
     socket.on("connect_error", (err) => {
-      console.error("[Socket] ❌ Connection error:", err.message, err.cause ?? "");
+      console.error("[Socket] ❌ Connection error:", err.message);
       onStatusRef.current?.(false);
     });
 
     socket.on("disconnect", (reason) => {
       console.warn("[Socket] ⚠️ Disconnected:", reason);
       onStatusRef.current?.(false);
-      // "io server disconnect" means the server intentionally closed it — reconnect manually
       if (reason === "io server disconnect") socket.connect();
     });
 
-    socket.on("reconnect", (n) => {
-      console.log(`[Socket] ♻️ Reconnected after ${n} attempt(s)`);
+    socket.on("reconnect", (attempts) => {
+      console.log(`[Socket] ♻️ Reconnected after ${attempts} attempt(s)`);
       onStatusRef.current?.(true);
-      socket.emit("user:join", { userId, name: userName });
+      socket.emit("user:join", { userId, name: userName, avatarColor: userAvatarColor });
     });
 
     socket.on("reconnect_error", (err) => {
       console.error("[Socket] Reconnect error:", err.message);
     });
 
-    socket.on("reconnect_failed", () => {
-      console.error("[Socket] ❌ All reconnect attempts exhausted");
+    // ── User list (authoritative roster from server) ──────────────
+
+    socket.on("user:list", ({ users }: { users: ServerUser[] }) => {
+      const others: Contact[] = users
+        .filter(u => u.userId !== userId)
+        .map(u => ({
+          id: u.userId,
+          name: u.name,
+          avatarColor: u.avatarColor,
+          isOnline: u.online,
+          isBot: false,
+        }));
+      setContacts(others); // already sorted by server (online-first, then alpha)
     });
 
+    // ── Messaging ────────────────────────────────────────────────
+
     socket.on("message:receive", (data: IncomingMessage) => {
-      console.log(
-        `[Socket] 📨 Message from ${data.fromName} (${data.fromUserId}):`,
-        data.text.slice(0, 60),
-      );
+      console.log(`[Socket] 📨 ${data.fromName}: ${data.text.slice(0, 50)}`);
       const message: Message = {
         id: data.msgId,
         text: data.text,
@@ -91,38 +133,87 @@ export function useSocket(
       onReceiveRef.current(data.fromUserId, message);
     });
 
-    socket.on("message:undelivered", ({ msgId, toUserId }: { msgId: string; toUserId: string }) => {
-      console.warn(`[Socket] ⚠️ Message ${msgId} undelivered — ${toUserId} not connected`);
+    socket.on("messages:history", ({ contactId, messages: stored }: { contactId: string; messages: StoredMessage[] }) => {
+      console.log(`[Socket] 📜 History for ${contactId}: ${stored.length} messages`);
+      const msgs: Message[] = stored.map(m => ({
+        id: m.msgId,
+        text: m.text,
+        senderId: m.fromUserId === userId ? "me" : m.fromUserId,
+        timestamp: m.timestamp,
+        status: (m.fromUserId === userId ? "sent" : "delivered") as Message["status"],
+      }));
+      onHistoryRef.current(contactId, msgs);
     });
 
+    socket.on("message:delivered", ({ msgId }: { msgId: string }) => {
+      console.log(`[Socket] ✓✓ Delivered: ${msgId}`);
+    });
+
+    socket.on("message:undelivered", ({ msgId, toUserId: to }: { msgId: string; toUserId: string }) => {
+      console.warn(`[Socket] ⚠️ Stored (offline): ${msgId} → ${to}`);
+    });
+
+    // ── Typing ───────────────────────────────────────────────────
+
+    socket.on("typing:start", ({ fromUserId }: { fromUserId: string }) => {
+      setTypingUsers(prev => new Set([...prev, fromUserId]));
+    });
+
+    socket.on("typing:stop", ({ fromUserId }: { fromUserId: string }) => {
+      setTypingUsers(prev => {
+        const next = new Set(prev);
+        next.delete(fromUserId);
+        return next;
+      });
+    });
+
+    // ── Cleanup ──────────────────────────────────────────────────
+
     return () => {
-      console.log("[Socket] Cleaning up — disconnecting");
+      console.log("[Socket] Cleanup — disconnecting");
       socket.disconnect();
       socketRef.current = null;
       onStatusRef.current?.(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, userName]);
+  }, [userId, userName, userAvatarColor]);
+
+  // ── Exported actions ─────────────────────────────────────────────────────
 
   const sendMessage = useCallback(
     (toUserId: string, text: string, timestamp: string, msgId: string) => {
-      const socket = socketRef.current;
-      if (!socket?.connected) {
-        console.warn("[Socket] ⚠️ send() called but socket is not connected — message dropped");
+      const s = socketRef.current;
+      if (!s?.connected) {
+        console.warn("[Socket] Not connected — message dropped");
         return;
       }
-      console.log(`[Socket] 📤 Sending to ${toUserId}:`, text.slice(0, 60));
-      socket.emit("message:send", {
-        toUserId,
-        fromUserId: userId,
-        fromName: userName,
-        text,
-        timestamp,
-        msgId,
-      });
+      console.log(`[Socket] 📤 Sending to ${toUserId}: ${text.slice(0, 50)}`);
+      s.emit("message:send", { toUserId, fromUserId: userId, fromName: userName, text, timestamp, msgId });
     },
     [userId, userName],
   );
 
-  return { sendMessage };
+  const requestHistory = useCallback(
+    (contactId: string) => {
+      console.log(`[Socket] Requesting history for ${contactId}`);
+      socketRef.current?.emit("messages:history", { myUserId: userId, contactId });
+    },
+    [userId],
+  );
+
+  const sendTypingStart = useCallback(
+    (toUserId: string) => {
+      socketRef.current?.emit("typing:start", { toUserId, fromUserId: userId, fromName: userName });
+    },
+    [userId, userName],
+  );
+
+  const sendTypingStop = useCallback(
+    (toUserId: string) => {
+      socketRef.current?.emit("typing:stop", { toUserId, fromUserId: userId });
+    },
+    [userId],
+  );
+
+  return { contacts, typingUsers, sendMessage, requestHistory, sendTypingStart, sendTypingStop };
 }
