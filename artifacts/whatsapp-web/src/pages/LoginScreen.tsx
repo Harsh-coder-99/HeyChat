@@ -4,8 +4,22 @@ import { MessageCircle, Eye, EyeOff, Lock, User } from "lucide-react";
 import { AuthContext } from "../types";
 import { getAvatarColor } from "../hooks/usePresence";
 
+const IDENTITY_KEY = "heychat_identity"; // localStorage name hint
+
+function getSavedName(): string {
+  try {
+    const raw = localStorage.getItem(IDENTITY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { name?: string };
+      return parsed.name ?? "";
+    }
+  } catch { /* ignore */ }
+  return "";
+}
+
 export default function LoginScreen() {
-  const [name, setName] = useState("");
+  // Pre-fill name from localStorage hint (no auto-login — new tabs must sign in)
+  const [name, setName] = useState(getSavedName);
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
   const [error, setError] = useState(false);
@@ -18,9 +32,10 @@ export default function LoginScreen() {
       setLoading(true);
       setError(false);
       const trimmedName = name.trim();
+      // Always generate a fresh unique userId per login — prevents cross-tab collision
       const userId = `${trimmedName}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const avatarColor = getAvatarColor(trimmedName);
-      console.log(`[HeyChat] Login: ${trimmedName} at ${new Date().toISOString()}`);
+      console.log(`[HeyChat] Login: ${trimmedName} id=${userId}`);
       setTimeout(() => setUser({ name: trimmedName, id: userId, avatarColor }), 500);
     } else {
       setError(true);
@@ -112,6 +127,7 @@ export default function LoginScreen() {
                   value={name}
                   onChange={e => setName(e.target.value)}
                   required
+                  autoFocus
                   autoComplete="name"
                   style={{
                     background: "rgba(255,255,255,0.1)",
@@ -155,6 +171,16 @@ export default function LoginScreen() {
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </motion.div>
+
+              {/* Hint: open incognito / different tab for multi-user test */}
+              <motion.p
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 0.48 }}
+                className="text-white/35 text-[12px] text-center leading-snug px-2"
+              >
+                To chat with someone, open a second browser tab and sign in with a different name.
+              </motion.p>
 
               {/* Error message */}
               <AnimatePresence>

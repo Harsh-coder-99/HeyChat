@@ -34,6 +34,9 @@ type OnReceive = (fromUserId: string, message: Message) => void;
 type OnHistoryReceived = (contactId: string, messages: Message[]) => void;
 type OnStatusChange = (connected: boolean) => void;
 
+// Pull frequency — re-fetch user list every N ms to catch any missed broadcasts
+const LIST_POLL_MS = 20_000; // 20 seconds
+
 // ── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useSocket(
@@ -60,27 +63,34 @@ export function useSocket(
   useEffect(() => { onStatusRef.current = onStatusChange; }, [onStatusChange]);
 
   useEffect(() => {
-    console.log("[Socket] Initialising connection…");
+    console.log("[Socket] Initialising — user:", userName, "id:", userId);
 
     const socket = io(window.location.origin, {
       path: "/api/socket.io",
-      transports: ["polling"],   // polling only — reliable through Replit's reverse proxy
+      transports: ["polling"],   // stable through Replit's reverse proxy
       upgrade: false,
-      timeout: 10_000,
+      timeout: 20_000,
       reconnection: true,
       reconnectionAttempts: Infinity,
-      reconnectionDelay: 1_500,
-      reconnectionDelayMax: 8_000,
+      reconnectionDelay: 1_000,
+      reconnectionDelayMax: 5_000,
     });
     socketRef.current = socket;
+
+    // Helper: announce this user and pull the current roster
+    const announceAndPullList = () => {
+      console.log(`[Socket] Emitting user:join  userId=${userId}  name=${userName}`);
+      socket.emit("user:join", { userId, name: userName, avatarColor: userAvatarColor });
+      // Also explicitly request the current list so we don't miss stale state
+      socket.emit("user:list");
+    };
 
     // ── Connection events ────────────────────────────────────────
 
     socket.on("connect", () => {
       console.log(`[Socket] ✅ Connected  id=${socket.id}`);
       onStatusRef.current?.(true);
-      // Announce ourselves — server registers and broadcasts user:list
-      socket.emit("user:join", { userId, name: userName, avatarColor: userAvatarColor });
+      announceAndPullList();
     });
 
     socket.on("connect_error", (err) => {
@@ -91,24 +101,40 @@ export function useSocket(
     socket.on("disconnect", (reason) => {
       console.warn("[Socket] ⚠️ Disconnected:", reason);
       onStatusRef.current?.(false);
-      if (reason === "io server disconnect") socket.connect();
+      if (reason === "io server disconnect") {
+        // Server initiated — reconnect manually
+        socket.connect();
+      }
+      // For transport errors, socket.io reconnects automatically
     });
 
     socket.on("reconnect", (attempts) => {
       console.log(`[Socket] ♻️ Reconnected after ${attempts} attempt(s)`);
       onStatusRef.current?.(true);
-      socket.emit("user:join", { userId, name: userName, avatarColor: userAvatarColor });
+      announceAndPullList(); // re-announce + re-pull list
+    });
+
+    socket.on("reconnect_attempt", (attempt) => {
+      console.log(`[Socket] Reconnect attempt #${attempt}`);
     });
 
     socket.on("reconnect_error", (err) => {
       console.error("[Socket] Reconnect error:", err.message);
     });
 
-    // ── User list (authoritative roster from server) ──────────────
+    // ── User list ────────────────────────────────────────────────
+    // Server sends this on every user:join, user:disconnect, and on-demand pulls
 
     socket.on("user:list", ({ users }: { users: ServerUser[] }) => {
+      console.log(
+        "[Socket] user:list received —",
+        users.length,
+        "users:",
+        users.map(u => `${u.name}(${u.online ? "online" : "offline"})`).join(", "),
+      );
+
       const others: Contact[] = users
-        .filter(u => u.userId !== userId)
+        .filter(u => u.userId !== userId) // exclude self
         .map(u => ({
           id: u.userId,
           name: u.name,
@@ -116,7 +142,8 @@ export function useSocket(
           isOnline: u.online,
           isBot: false,
         }));
-      setContacts(others); // already sorted by server (online-first, then alpha)
+      // Server already sorts (online-first, then alpha), mirror that here
+      setContacts(others);
     });
 
     // ── Messaging ────────────────────────────────────────────────
@@ -133,24 +160,27 @@ export function useSocket(
       onReceiveRef.current(data.fromUserId, message);
     });
 
-    socket.on("messages:history", ({ contactId, messages: stored }: { contactId: string; messages: StoredMessage[] }) => {
-      console.log(`[Socket] 📜 History for ${contactId}: ${stored.length} messages`);
-      const msgs: Message[] = stored.map(m => ({
-        id: m.msgId,
-        text: m.text,
-        senderId: m.fromUserId === userId ? "me" : m.fromUserId,
-        timestamp: m.timestamp,
-        status: (m.fromUserId === userId ? "sent" : "delivered") as Message["status"],
-      }));
-      onHistoryRef.current(contactId, msgs);
-    });
+    socket.on(
+      "messages:history",
+      ({ contactId, messages: stored }: { contactId: string; messages: StoredMessage[] }) => {
+        console.log(`[Socket] 📜 History for ${contactId}: ${stored.length} messages`);
+        const msgs: Message[] = stored.map(m => ({
+          id: m.msgId,
+          text: m.text,
+          senderId: m.fromUserId === userId ? "me" : m.fromUserId,
+          timestamp: m.timestamp,
+          status: (m.fromUserId === userId ? "sent" : "delivered") as Message["status"],
+        }));
+        onHistoryRef.current(contactId, msgs);
+      },
+    );
 
     socket.on("message:delivered", ({ msgId }: { msgId: string }) => {
       console.log(`[Socket] ✓✓ Delivered: ${msgId}`);
     });
 
     socket.on("message:undelivered", ({ msgId, toUserId: to }: { msgId: string; toUserId: string }) => {
-      console.warn(`[Socket] ⚠️ Stored (offline): ${msgId} → ${to}`);
+      console.warn(`[Socket] ⚠️ Queued offline: ${msgId} → ${to}`);
     });
 
     // ── Typing ───────────────────────────────────────────────────
@@ -167,10 +197,21 @@ export function useSocket(
       });
     });
 
+    // ── Periodic user-list pull ──────────────────────────────────
+    // Safety net: re-pull roster every LIST_POLL_MS in case a broadcast was missed
+    // during a brief transport-error window.
+
+    const listPoller = setInterval(() => {
+      if (socket.connected) {
+        socket.emit("user:list");
+      }
+    }, LIST_POLL_MS);
+
     // ── Cleanup ──────────────────────────────────────────────────
 
     return () => {
       console.log("[Socket] Cleanup — disconnecting");
+      clearInterval(listPoller);
       socket.disconnect();
       socketRef.current = null;
       onStatusRef.current?.(false);
@@ -187,15 +228,23 @@ export function useSocket(
         console.warn("[Socket] Not connected — message dropped");
         return;
       }
-      console.log(`[Socket] 📤 Sending to ${toName} (${toUserId}): ${text.slice(0, 50)}`);
-      s.emit("message:send", { toUserId, toName, fromUserId: userId, fromName: userName, text, timestamp, msgId });
+      console.log(`[Socket] 📤 → ${toName}: ${text.slice(0, 50)}`);
+      s.emit("message:send", {
+        toUserId,
+        toName,
+        fromUserId: userId,
+        fromName: userName,
+        text,
+        timestamp,
+        msgId,
+      });
     },
     [userId, userName],
   );
 
   const requestHistory = useCallback(
     (contactId: string) => {
-      console.log(`[Socket] Requesting history for ${contactId}`);
+      console.log(`[Socket] Requesting history: ${contactId}`);
       socketRef.current?.emit("messages:history", { myUserId: userId, contactId });
     },
     [userId],
